@@ -1,5 +1,5 @@
-﻿import { describe, expect, it } from 'vitest'
-import { sumHours } from './hours'
+import { describe, expect, it } from 'vitest'
+import { sumHours } from './hours.ts'
 
 describe('sumHours', () => {
   it('sums hours correctly', () => {

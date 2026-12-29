@@ -44,10 +44,10 @@ or desktop executable.
 | Vite | Development and build tooling |
 | ESLint | Code validation |
 | Vite SingleFile | Standalone HTML generation |
-| Vitest | Planned automated testing |
-| GitHub Actions | Planned continuous integration |
+| Vitest | Automated testing |
+| GitHub Actions | Continuous integration |
 | Dependabot | Dependency maintenance |
-| CodeQL | Planned security analysis |
+| CodeQL | Security analysis (GitHub default setup) |
 
 ## Architecture
 
@@ -75,14 +75,30 @@ File export
 All business data is intended to be processed locally
 within the user's browser.
 
+### Code layers
+
+Source code is organized in layers with one-way dependencies
+(`ui` → `application` → `domain`; `infrastructure` implements
+interfaces declared by `application`).
+
+| Layer | Responsibility |
+|---|---|
+| `src/domain` | Pure business rules and types. No I/O, no React, no spreadsheet library. |
+| `src/application` | Use cases and ports (interfaces) that orchestrate domain rules. |
+| `src/infrastructure` | Data processing adapters, such as spreadsheet readers and writers. |
+| `src/ui` | React components and hooks. No business rules. |
+
+Only `src/domain` exists in v0.1.0; the other layers are introduced
+as features are implemented.
+
 ## Development
 
 ### Prerequisites
 
 - Git
-- Node.js compatible with the installed Vite version
+- Node.js 26.x (`engines` in `package.json`, aligned with the CI)
 - npm
-- Modern web browser
+- Modern web browser (target: current Microsoft Edge and Google Chrome)
 
 ### Clone the repository
 
@@ -109,6 +125,12 @@ npm run dev
 npm run lint
 ```
 
+### Run automated tests
+
+```bash
+npm test
+```
+
 ### Generate standalone build
 
 ```bash
@@ -129,6 +151,25 @@ The initial HTML interface does not require a running
 backend server or Node.js installation on the end-user device.
 
 Offline compatibility will be tested as new features are added.
+
+### Manual Homologation (v0.1.0 build)
+
+| Item | Result |
+|---|---|
+| Browsers | Microsoft Edge and Google Chrome (current versions) |
+| Execution | `dist/index.html` opened directly via `file://` |
+| DevTools conditions | Offline mode, Disable cache and Hard Reload enabled |
+| Network | No external requests observed |
+| Artifact | Single file, `dist/index.html`, 220,021 bytes (about 220 KB) |
+| Rendering | Frontend rendered correctly |
+
+Automated checks at homologation: `npm audit` reported 0 vulnerabilities,
+lint and typecheck passed, 4/4 unit tests passed, and the build output
+contains no `<link>`, external `src`/`href`, `fetch`, `XMLHttpRequest`,
+`WebSocket`, `sendBeacon` or dynamic `import()`.
+
+This homologation must be repeated whenever a feature changes the build
+output (for example, when a spreadsheet library is added).
 
 ## Version Control
 
@@ -162,8 +203,9 @@ with this repository.
 - [x] Initialize React and TypeScript
 - [x] Configure Vite
 - [x] Generate standalone HTML proof of concept
-- [ ] Configure automated tests
-- [ ] Configure continuous integration
+- [x] Configure automated tests
+- [x] Configure continuous integration
+- [x] Foundation hardening (strict TypeScript, build configuration)
 - [ ] Implement application interface
 - [ ] Implement spreadsheet import
 - [ ] Implement consolidation engine
