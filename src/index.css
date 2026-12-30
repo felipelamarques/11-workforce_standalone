@@ -181,3 +181,9 @@ summary { cursor: pointer; font-size: 12px; color: var(--blue); font-weight: 650
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
+
+.competence-panel { display: grid; gap: 10px; }
+.competence-panel select { width: 100%; padding: 9px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; background: white; color: #172b4d; }
+.competence-table-wrap { overflow: auto; max-height: 240px; }
+.competence-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.competence-table th, .competence-table td { padding: 6px; text-align: left; border-bottom: 1px solid #e2e8f0; }

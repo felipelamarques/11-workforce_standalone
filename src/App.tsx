@@ -3,6 +3,7 @@ import type { ImportManager } from './application/sources/ImportManager.ts'
 import { SOURCE_ROLES } from './domain/sources/sourceRole.ts'
 import { browserImportFile } from './infrastructure/files/browserImportFile.ts'
 import { DEFAULT_IMPORT_LIMITS } from './domain/spreadsheet/limits.ts'
+import CompetencePanel from './ui/competence/CompetencePanel.tsx'
 import SourceCard from './ui/import/SourceCard.tsx'
 import { countSession, formatBytes, formatCount, SOURCE_LABELS } from './ui/import/importPresentation.ts'
 import notices from '../THIRD_PARTY_NOTICES.md?raw'
@@ -112,6 +113,8 @@ export default function App({ manager }: Props) {
                 <div className="memory-row"><span>Memória estimada das bases</span><strong>{formatBytes(snapshot.totalStoreBytes)}</strong></div>
                 <p className="muted small">Contagem das bases importadas, não de profissionais únicos. A estimativa não mede a memória total do navegador.</p>
               </section>
+
+              <CompetencePanel manager={manager} snapshot={snapshot} />
 
               <section className="panel next-panel" aria-labelledby="next-title">
                 <h2 id="next-title">Pivot Months</h2>
