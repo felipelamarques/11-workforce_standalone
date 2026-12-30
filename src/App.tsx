@@ -3,6 +3,7 @@ import type { ImportManager } from './application/sources/ImportManager.ts'
 import { SOURCE_ROLES } from './domain/sources/sourceRole.ts'
 import { browserImportFile } from './infrastructure/files/browserImportFile.ts'
 import { DEFAULT_IMPORT_LIMITS } from './domain/spreadsheet/limits.ts'
+import { DEFAULT_CONSOLIDATION_CONFIG, type ConsolidationConfig } from './application/consolidation/consolidationConfig.ts'
 import CompetencePanel from './ui/competence/CompetencePanel.tsx'
 import SourceCard from './ui/import/SourceCard.tsx'
 import { countSession, formatBytes, formatCount, SOURCE_LABELS } from './ui/import/importPresentation.ts'
@@ -13,9 +14,10 @@ import reactDomLicense from '../node_modules/react-dom/LICENSE?raw'
 
 interface Props {
   readonly manager: ImportManager
+  readonly consolidationConfig?: ConsolidationConfig
 }
 
-export default function App({ manager }: Props) {
+export default function App({ manager, consolidationConfig = DEFAULT_CONSOLIDATION_CONFIG }: Props) {
   const snapshot = useSyncExternalStore(manager.subscribe, manager.getSnapshot, manager.getSnapshot)
   const totals = countSession(snapshot)
   const busy = snapshot.activeRole !== null
@@ -114,13 +116,7 @@ export default function App({ manager }: Props) {
                 <p className="muted small">Contagem das bases importadas, não de profissionais únicos. A estimativa não mede a memória total do navegador.</p>
               </section>
 
-              <CompetencePanel manager={manager} snapshot={snapshot} />
-
-              <section className="panel next-panel" aria-labelledby="next-title">
-                <h2 id="next-title">Pivot Months</h2>
-                <p>As fontes importadas ficam disponíveis para a consolidação. O cálculo e a visualização do relatório serão habilitados na próxima etapa.</p>
-                <button className="btn btn-primary" type="button" disabled>Consolidar bases</button>
-              </section>
+              <CompetencePanel manager={manager} snapshot={snapshot} config={consolidationConfig} />
 
               <section className="panel privacy-panel" aria-labelledby="privacy-title">
                 <h2 id="privacy-title">Sessão local</h2>

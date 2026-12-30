@@ -187,3 +187,9 @@ summary { cursor: pointer; font-size: 12px; color: var(--blue); font-weight: 650
 .competence-table-wrap { overflow: auto; max-height: 240px; }
 .competence-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .competence-table th, .competence-table td { padding: 6px; text-align: left; border-bottom: 1px solid #e2e8f0; }
+
+.consolidation-summary { display: grid; gap: 6px; font-size: 12px; }
+.consolidation-summary > div { display: flex; justify-content: space-between; gap: 12px; }
+.consolidation-summary dd { font-weight: 600; }
+.consolidation-table-wrap { overflow: auto; max-height: 320px; margin-top: 8px; }
+.consolidation-table-wrap th, .consolidation-table-wrap td { white-space: nowrap; }

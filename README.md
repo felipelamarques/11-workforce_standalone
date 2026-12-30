@@ -325,3 +325,22 @@ with this repository.
 Felipe Lucas Andrade Marques
 
 GitHub: https://github.com/felipelamarques
+
+### Monthly consolidation
+
+After loading all four sources and confirming the common competence, **Consolidar bases**
+builds the 36-column monthly dataset in memory. The selected competence is applied to all
+three temporal sources. The generic build uses seven neutral internal-code slots; the
+operational build additionally requires the ignored file `private/consolidation.json`.
+Example shape (repeat the entry for all seven slots with distinct labels/aliases):
+
+```json
+{"internalCategories":[{"label":"IC 1","aliases":["IC 1"]}]}
+```
+
+The seven entries must be ordered according to the monthly output contract. Operational
+labels and aliases must stay in the ignored private directory; the operational HTML
+embeds that configuration and must not be published. The public build embeds no such
+configuration. A missing or invalid operational configuration fails the build.
+
+The monthly view is a preview, not yet the Pivot Months report or an export.
