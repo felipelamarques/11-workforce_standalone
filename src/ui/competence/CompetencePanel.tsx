@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import ConsolidationPanel from '../consolidation/ConsolidationPanel.tsx'
+import type { ConsolidationConfig } from '../../application/consolidation/consolidationConfig.ts'
 import type { ImportManager } from '../../application/sources/ImportManager.ts'
 import type { RegistrySnapshot } from '../../application/sources/SourceRegistry.ts'
 import { commonMonths, competenceRevision, partialCoverage, scanCoverage, TEMPORAL_ROLES } from '../../application/competence/competence.ts'
@@ -8,7 +10,7 @@ function monthLabel(month: string): string {
   return month.slice(5) + '/' + month.slice(0, 4)
 }
 
-export default function CompetencePanel({ manager, snapshot }: { manager: ImportManager; snapshot: RegistrySnapshot }) {
+export default function CompetencePanel({ manager, snapshot, config }: { manager: ImportManager; snapshot: RegistrySnapshot; config: ConsolidationConfig }) {
   const overview = manager.getStore('overview', 'overview')
   const allocation = manager.getStore('allocation', 'allocation')
   const availability = manager.getStore('availability', 'availability')
@@ -24,7 +26,8 @@ export default function CompetencePanel({ manager, snapshot }: { manager: Import
   const ready = snapshot.readyCount === 4 && snapshot.activeRole === null
   const confirmed = ready && selection?.revision === revision && selection.month === selected && selection.confirmed
   const months = [...new Set(TEMPORAL_ROLES.flatMap((role) => [...coverage[role].months.keys()]))].sort()
-  return <section className="panel competence-panel" aria-labelledby="competence-title">
+  return <>
+  <section className="panel competence-panel" aria-labelledby="competence-title">
     <h2 id="competence-title">Competência do relatório</h2>
     <p className="muted small">Datas dos registros importados. De-Para universal.</p>
     {months.length > 0 && <details>
@@ -46,7 +49,10 @@ export default function CompetencePanel({ manager, snapshot }: { manager: Import
         return observed && partialCoverage(selected, observed) ? <p key={role} className="text-warning small">{SOURCE_LABELS[role]}: intervalo observado não abrange todo o mês. Confira a cobertura; isso não bloqueia a confirmação.</p> : null
       })}
       <button type="button" className="btn btn-primary" disabled={!selected || confirmed} onClick={() => setSelection({ revision, month: selected, confirmed: true })}>{confirmed ? 'Competência confirmada' : 'Confirmar competência'}</button>
-      {confirmed && <p role="status">{monthLabel(selected)} confirmada. Consolidação disponível em etapa futura.</p>}
+      {confirmed && <p role="status">{monthLabel(selected)} confirmada. Pronta para consolidação.</p>}
     </>}
   </section>
+    <ConsolidationPanel key={revision + ':' + selected} manager={manager} month={selected} revision={revision}
+      confirmed={confirmed === true} busy={snapshot.activeRole !== null} config={config} />
+  </>
 }
