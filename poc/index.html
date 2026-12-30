@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Workforce PoC harness (not part of the product build)</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 1.5rem; max-width: 60rem; }
+      fieldset { margin-bottom: 1rem; }
+      pre { background: #f4f4f4; padding: 0.75rem; overflow: auto; }
+    </style>
+  </head>
+  <body>
+    <h1>Spreadsheet import — Worker PoC</h1>
+    <p>Developer harness. Everything runs locally; no network access.</p>
+    <fieldset>
+      <legend>Import a file</legend>
+      <input id="file" type="file" accept=".xls,.xlsx" />
+      <select id="profile"></select>
+      <label>Engine
+        <select id="engine">
+          <option value="auto" selected>auto (signature routing)</option>
+          <option value="ooxml-stream">ooxml-stream</option>
+          <option value="sheetjs">sheetjs</option>
+        </select>
+      </label>
+      <button id="cancel" type="button">Cancel (terminate worker)</button>
+      <p>Profile used by the last import: <strong id="active-profile">none</strong></p>
+      <details>
+        <summary>Custom profile JSON (local, in memory only; overrides the selection when filled)</summary>
+        <textarea id="custom-profile" rows="6" cols="80" placeholder='{"columns":[{"field":"key","aliases":["Header"],"type":"id","required":true}]}'></textarea>
+      </details>
+    </fieldset>
+    <fieldset>
+      <legend>Generate synthetic workbook in memory</legend>
+      <label>Rows <input id="rows" type="number" value="20000" /></label>
+      <label>Columns <input id="cols" type="number" value="12" /></label>
+      <button id="run" type="button">Generate and import</button>
+      <button id="run-all" type="button">Run all four profiles sequentially</button>
+      <button id="download" type="button" disabled>Download generated workbook</button>
+      <p>Generated rows are checked against the accepted record count. Clear custom profile JSON before using these controls.</p>
+    </fieldset>
+    <p>Main thread max drift (ms): <strong id="drift">0</strong> — heap (MB): <strong id="heap">n/a</strong></p>
+    <pre id="log"></pre>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
