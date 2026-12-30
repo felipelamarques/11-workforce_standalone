@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseProfileConfig } from './profileConfig.ts'
+import { parseProfileConfig, parseWorkbookContractConfig } from './profileConfig.ts'
 
 describe('parseProfileConfig', () => {
   it('normalizes aliases and builds a custom profile', () => {
@@ -31,5 +31,116 @@ describe('parseProfileConfig', () => {
     })
     expect(duplicate.ok).toBe(false)
     expect(parseProfileConfig('x').ok).toBe(false)
+  })
+
+  it('keeps column presence independent from nullability and validates explicit numeric locale settings', () => {
+    const result = parseProfileConfig({
+      columns: [
+        {
+          field: 'amount',
+          aliases: ['Amount'],
+          type: 'number',
+          required: true,
+          nullable: true,
+          numericText: { decimalSeparator: ',', groupSeparator: '.' },
+        },
+      ],
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.profile.columns[0]).toMatchObject({
+        required: true,
+        nullable: true,
+        numericText: { decimalSeparator: ',', groupSeparator: '.' },
+      })
+    }
+    expect(parseProfileConfig({
+      columns: [
+        { field: 'amount', aliases: ['Amount'], type: 'number', required: true, numericText: { decimalSeparator: '.', groupSeparator: '.' } },
+      ],
+    }).ok).toBe(false)
+    expect(parseProfileConfig({
+      columns: [
+        { field: 'category', aliases: ['Category'], type: 'text', required: true, allowedValues: [] },
+      ],
+    }).ok).toBe(false)
+  })
+
+  it('parses per-field business relevance, missing-value severity and record retention', () => {
+    const result = parseProfileConfig({
+      columns: [{
+        field: 'employeeId',
+        aliases: ['Employee ID'],
+        type: 'id',
+        required: true,
+        nullable: true,
+        businessRelevant: true,
+        missingValueSeverity: 'warning',
+        retainRecordWhenMissing: true,
+      }],
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.profile.columns[0]).toMatchObject({
+        required: true,
+        nullable: true,
+        businessRelevant: true,
+        missingValueSeverity: 'warning',
+        retainRecordWhenMissing: true,
+      })
+    }
+    expect(parseProfileConfig({
+      columns: [{
+        field: 'employeeId',
+        aliases: ['Employee ID'],
+        type: 'id',
+        required: true,
+        businessRelevant: false,
+        missingValueSeverity: 'warning',
+      }],
+    }).ok).toBe(false)
+  })
+
+  it('parses typed multi-table contracts and rejects malformed table configuration', () => {
+    const result = parseWorkbookContractConfig({
+      id: 'mapping',
+      version: '1',
+      tables: [
+        {
+          id: 'area',
+          required: true,
+          worksheetAliases: [' Profit_Center '],
+          columns: [{ field: 'area', aliases: ['Area'], type: 'text', required: true, nullable: false }],
+        },
+        {
+          id: 'optional',
+          required: false,
+          columns: [{
+            field: 'note',
+            aliases: ['Note'],
+            type: 'text',
+            required: true,
+            nullable: true,
+            businessRelevant: true,
+            missingValueSeverity: 'warning',
+            retainRecordWhenMissing: true,
+          }],
+        },
+      ],
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.contract.tables[0]?.worksheetAliases).toEqual(['profit center'])
+      expect(result.contract.tables[1]?.columns[0]).toMatchObject({
+        businessRelevant: true,
+        missingValueSeverity: 'warning',
+        retainRecordWhenMissing: true,
+      })
+    }
+    expect(parseWorkbookContractConfig({
+      id: 'bad',
+      version: '1',
+      tables: [{ id: 'duplicate', required: true, columns: [{ field: 'x', aliases: [], type: 'text', required: true }] }],
+    }).ok).toBe(false)
   })
 })

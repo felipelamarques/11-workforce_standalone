@@ -380,6 +380,7 @@ class OoxmlWorkbook implements OpenWorkbook {
   private readonly dateSystem: DateSystem
   private readonly limits: ImportLimits
   private readonly config: OoxmlStreamConfig
+  private readonly byteBudget: ByteBudget
   private sharedStrings: string[] | undefined
   private parseMs = 0
 
@@ -391,6 +392,7 @@ class OoxmlWorkbook implements OpenWorkbook {
     dateSystem: DateSystem
     limits: ImportLimits
     config: OoxmlStreamConfig
+    byteBudget: ByteBudget
   }) {
     this.format = init.format
     this.bytes = init.bytes
@@ -400,11 +402,12 @@ class OoxmlWorkbook implements OpenWorkbook {
     this.dateSystem = init.dateSystem
     this.limits = init.limits
     this.config = init.config
+    this.byteBudget = init.byteBudget
   }
 
   private source(entry: ZipEntry): AsyncGenerator<Uint8Array> {
     if (this.bytes === undefined) throw new Error('Workbook is closed.')
-    return streamEntry(this.bytes, entry, this.limits, new ByteBudget(this.limits.maxTotalUncompressedBytes))
+    return streamEntry(this.bytes, entry, this.limits, this.byteBudget)
   }
 
   private async timed<T>(step: () => Promise<T>): Promise<T> {
@@ -552,7 +555,8 @@ export class OoxmlStreamReader implements SpreadsheetReader {
 
       inspectZip(bytes, limits)
       const entries = readZipDirectory(bytes)
-      const workbook = await this.openPackage(bytes, entries, limits, extension === 'xlsx' ? 'xlsx' : 'xls-ooxml')
+      const byteBudget = new ByteBudget(limits.maxTotalUncompressedBytes)
+      const workbook = await this.openPackage(bytes, entries, limits, byteBudget, extension === 'xlsx' ? 'xlsx' : 'xls-ooxml')
       return { ok: true, workbook }
     } catch (error) {
       return { ok: false, issues: [mapReadError(error)] }
@@ -563,12 +567,13 @@ export class OoxmlStreamReader implements SpreadsheetReader {
     bytes: Uint8Array,
     entries: ReadonlyMap<string, ZipEntry>,
     limits: ImportLimits,
+    byteBudget: ByteBudget,
     format: SpreadsheetFormat,
   ): Promise<OoxmlWorkbook> {
     const read = (path: string): AsyncGenerator<Uint8Array> => {
       const entry = entries.get(path)
       if (entry === undefined) throw corrupt('A required package part is missing.')
-      return streamEntry(bytes, entry, limits, new ByteBudget(limits.maxTotalUncompressedBytes))
+      return streamEntry(bytes, entry, limits, byteBudget)
     }
 
     const contentTypes = await readContentTypes(read)
@@ -635,6 +640,7 @@ export class OoxmlStreamReader implements SpreadsheetReader {
       dateSystem: date1904 ? '1904' : '1900',
       limits,
       config: this.config,
+      byteBudget,
     })
   }
 }

@@ -1,4 +1,5 @@
 import type { CellValue, ColumnType, DateSystem, IssueCode } from './types.ts'
+import type { NumericTextConfig } from './types.ts'
 
 export type Normalized =
   | { readonly kind: 'value'; readonly value: string | number }
@@ -8,6 +9,8 @@ export type Normalized =
 export interface NormalizeContext {
   readonly dateSystem: DateSystem
   readonly maxCellChars: number
+  readonly strictNumericText?: boolean
+  readonly numericText?: NumericTextConfig
 }
 
 const MS_PER_DAY = 86_400_000
@@ -47,10 +50,34 @@ export function isoToEpochDay(text: string): number | null {
 }
 
 const DECIMAL_TEXT = /^[+-]?\d+(?:[.,]\d+)?$/
+const STRICT_DECIMAL_TEXT = /^[+-]?\d+(?:\.\d+)?$/
 const PERCENT_TEXT = /^([+-]?\d+(?:[.,]\d+)?)\s*%$/
 
-function parseDecimal(text: string): number {
-  return Number(text.replace(',', '.'))
+function parseDecimal(text: string, config?: NumericTextConfig): number | null {
+  if (config === undefined) return Number(text.replace(',', '.'))
+  const sign = /^[+-]/.test(text) ? text[0] : ''
+  const unsigned = sign === '' ? text : text.slice(1)
+  const decimalParts = unsigned.split(config.decimalSeparator)
+  if (decimalParts.length > 2) return null
+  const whole = decimalParts[0] ?? ''
+  const fraction = decimalParts[1]
+  if (fraction !== undefined && !/^\d+$/.test(fraction)) return null
+
+  let wholeDigits = whole
+  if (config.groupSeparator !== undefined && whole.includes(config.groupSeparator)) {
+    const groups = whole.split(config.groupSeparator)
+    const [first, ...rest] = groups
+    if (
+      first === undefined ||
+      !/^\d{1,3}$/.test(first) ||
+      rest.some((group) => !/^\d{3}$/.test(group))
+    ) {
+      return null
+    }
+    wholeDigits = groups.join('')
+  } else if (!/^\d+$/.test(whole)) return null
+
+  return Number(`${sign}${wholeDigits}${fraction === undefined ? '' : `.${fraction}`}`)
 }
 
 function normalizeDate(cell: CellValue, ctx: NormalizeContext): Normalized {
@@ -77,22 +104,36 @@ function normalizeText(cell: CellValue): Normalized {
   return invalid('INVALID_TEXT')
 }
 
-function normalizeNumber(cell: CellValue): Normalized {
+function normalizeNumber(cell: CellValue, ctx: NormalizeContext): Normalized {
   if (typeof cell === 'number') return Number.isFinite(cell) ? value(cell) : invalid('INVALID_NUMBER')
   if (typeof cell === 'string') {
     const text = cell.trim()
-    return DECIMAL_TEXT.test(text) ? value(parseDecimal(text)) : invalid('INVALID_NUMBER')
+    if (ctx.numericText !== undefined) {
+      const parsed = parseDecimal(text, ctx.numericText)
+      return parsed !== null && Number.isFinite(parsed) ? value(parsed) : invalid('INVALID_NUMBER')
+    }
+    const valid = ctx.strictNumericText === true ? STRICT_DECIMAL_TEXT.test(text) : DECIMAL_TEXT.test(text)
+    if (!valid) return invalid('INVALID_NUMBER')
+    const parsed = parseDecimal(text)
+    return parsed !== null && Number.isFinite(parsed) ? value(parsed) : invalid('INVALID_NUMBER')
   }
   return invalid('INVALID_NUMBER')
 }
 
 // Ratios are decimal fractions; text such as "12,5%" is converted to 0.125.
-function normalizeRatio(cell: CellValue): Normalized {
+function normalizeRatio(cell: CellValue, ctx: NormalizeContext): Normalized {
   if (typeof cell === 'string') {
     const percent = PERCENT_TEXT.exec(cell.trim())
-    if (percent?.[1] !== undefined) return value(parseDecimal(percent[1]) / 100)
+    if (percent?.[1] !== undefined) {
+      if (ctx.strictNumericText === true && ctx.numericText === undefined && percent[1].includes(',')) {
+        return invalid('INVALID_NUMBER')
+      }
+      const parsed = parseDecimal(percent[1], ctx.numericText)
+      if (parsed !== null && Number.isFinite(parsed)) return value(parsed / 100)
+      return invalid('INVALID_NUMBER')
+    }
   }
-  return normalizeNumber(cell)
+  return normalizeNumber(cell, ctx)
 }
 
 // Zeros and negative numbers are valid values; only blank cells are "missing".
@@ -112,8 +153,8 @@ export function normalizeCell(cell: CellValue, type: ColumnType, ctx: NormalizeC
     case 'text':
       return normalizeText(cell)
     case 'number':
-      return normalizeNumber(cell)
+      return normalizeNumber(cell, ctx)
     case 'ratio':
-      return normalizeRatio(cell)
+      return normalizeRatio(cell, ctx)
   }
 }
