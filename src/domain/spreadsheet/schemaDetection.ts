@@ -71,7 +71,16 @@ function matchSheet(probe: SheetProbe, profile: SourceProfile, maxScanRows: numb
 }
 
 function matchTableSheet(probe: SheetProbe, table: TableContract, maxScanRows: number): SheetMatch {
-  return matchSheet(probe, { id: table.id, columns: table.columns }, maxScanRows)
+  // An unrelated data row can repeat a word used by an optional table.
+  // Keep original row indexes and check ambiguity on complete candidates.
+  if (!table.required) {
+    const rows = probe.rows.slice(0, maxScanRows).map(row => {
+      const headers = row.map(normalizeHeader)
+      return table.columns.every(spec => !spec.required || findColumns(headers, spec).length > 0) ? row : []
+    })
+    return matchSheet({ ...probe, rows }, table, maxScanRows)
+  }
+  return matchSheet(probe, table, maxScanRows)
 }
 
 // Selects the single worksheet whose header row contains every required semantic

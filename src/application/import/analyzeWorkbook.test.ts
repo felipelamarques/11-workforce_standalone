@@ -373,7 +373,7 @@ describe('analyzeWorkbook', () => {
   it('warns for a missing Overview reporting number but not an irrelevant descriptive value', async () => {
     const headers = OVERVIEW_FULL_PROFILE.columns.map((column) => column.aliases[0] ?? column.field)
     const values: CellValue[] = OVERVIEW_FULL_PROFILE.columns.map((column) => {
-      if (column.field === 'employeeName' || column.field === 'scheduledInternalHours') return null
+      if (['employeeName', 'employeeStatus', 'performanceManager', 'scheduledInternalHours'].includes(column.field)) return null
       if (column.type === 'date') return 45352
       if (column.type === 'id') return 'E1'
       if (column.type === 'text') return 'Value'
@@ -400,6 +400,8 @@ describe('analyzeWorkbook', () => {
       }))
       const store = result.stores.get('overview')
       expect(store?.valueAt(store.columnIndex('employeeName'), 0)).toBeNull()
+      expect(store?.valueAt(store.columnIndex('employeeStatus'), 0)).toBeNull()
+      expect(store?.valueAt(store.columnIndex('performanceManager'), 0)).toBeNull()
       expect(store?.valueAt(store.columnIndex('scheduledInternalHours'), 0)).toBeNull()
       expect(store?.valueAt(store.columnIndex('scheduledHours'), 0)).toBe(0)
     }

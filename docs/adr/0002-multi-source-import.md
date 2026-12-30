@@ -1,8 +1,9 @@
 # ADR 0002 — Multi-source import ownership and lifecycle
 
-- Status: implementation of the Phase 2B core; browser/full-suite validation pending.
+- Status: Phase 2B core validated (211 tests); UI integration implemented,
+  integrated build and browser homologation pending.
 - Scope: session-scoped import of Overview, Allocation, Availability and Mapping.
-- The existing standalone production placeholder and the Phase 1 summary-only PoC remain separate.
+- The production import UI and the Phase 1 summary-only PoC remain separate.
 
 ## Decision
 
@@ -13,7 +14,8 @@ data mappings or classifications are embedded in this implementation.
 
 A SourceRegistry privately owns up to four committed sets of normalized stores.
 Its stable, immutable snapshots contain only metadata, not records or original
-files. The UI can subscribe via useSyncExternalStore in a subsequent phase.
+files. The production UI subscribes via useSyncExternalStore to a single manager
+created in the composition root outside React.
 Consolidation can access stores through the read-only store interface when
 implemented. Import readiness means only that sources are loaded; it does not
 prove compatibility across sources or readiness of a report.
@@ -69,8 +71,11 @@ Unit tests cover typed-array ownership, optional columns, metadata snapshots,
 all four roles, isolated replacement, failure, cancellation, reset, removal,
 stale responses, size/extension checks, timeout and Worker recovery. Integration
 tests exercise the real handler/readers/adapter with synthetic workbooks and
-structured-clone transfer semantics in-process. Browser Worker behavior, peak
-memory, full regression suite, build artifacts, original production design and
-the operational private contracts still require validation/integration. The
-production UI, report and consolidation intentionally remain unchanged in this
-core stage. No release version or Git settings are changed.
+structured-clone transfer semantics in-process. Block B adds the approved layout structure, Portuguese labels, accessible
+selection and drag-and-drop, source diagnostics, cancellation, replacement,
+removal and confirmed session reset. The production artifact includes the
+third-party notices and license texts. The UI unit/render tests do not replace
+real browser interaction testing. Integrated browser Worker behavior, peak
+memory, regression suite/build of the UI and the operational private contracts
+still require validation/integration. The report and consolidation remain
+disabled. No release version or Git settings are changed.
