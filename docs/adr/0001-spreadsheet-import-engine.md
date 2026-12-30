@@ -143,11 +143,43 @@ deferred to v0.6.0. Sequential imports currently take 14.8 s (1x) and 28.4 s (2x
 - Slower than the goals for the largest datasets.
 - Notices for bundled third-party code must ship with any distributed artifact.
 
+## Phase 2A contract layer
+
+The generic contract layer describes logical workbook tables, required headers, cell nullability,
+worksheet aliases and per-field business relevance, missing-value severity and record-retention
+policy. Required headers are independent of cell nullability. New business contracts retain
+configured missing business values as `null` and report warnings; irrelevant descriptive values
+remain `null` without warnings. Import summaries expose read, retained, rejected and distinct
+warning-record/occurrence counters. Phase 1 profiles without the new policy metadata retain their
+existing cell-validation behavior. Multi-table analysis reuses one opened workbook session and
+applies row and actual decompressed-byte limits across the operation. It does not add operational
+aliases, classification data, product UI integration or a private-build mechanism.
+Overview duplicate warnings use the normalized employee identifier and exact start and end dates.
+They preserve all affected records and row references; records are not deduplicated, merged or
+selected, and duplicates do not block import. Repeated Allocation rows remain independent records.
+The operational mapping workbook uses the Profit Center area mapping exclusively for area
+classification; employees with the same mapped Profit Center receive the same area. Employee area
+overrides are not part of that contract, and confirmed suggestions are preserved as source data but
+are not promoted automatically. A missing Profit Center lookup is distinct from conflicting rows
+for a lookup key: future consolidation must use `SemArea-DePara` for a missing mapping and must
+block rather than choose arbitrarily when a key has conflicting target areas. Project mapping keys
+that resolve to different categories are likewise ambiguous and blocking. Import validation
+attributes mapping diagnostics to the mapping workbook and identifies the logical table and source
+rows; it does not rewrite or discard repeated mapping records.
+
+### Future aggregation defaults (not implemented)
+
+- No matching availability record yields `0` during future consolidation.
+- No matching record for an IC category independently yields `0` for that category.
+- A source record with numeric `0` remains distinct from no matching record.
+- A missing source cell remains `null` in normalized records. Import does not replace it with zero;
+  the zero default applies only to a missing match in the future aggregation layer.
+
 ## Known limitations
 
 - Browser peak memory not measured; Edge not measured.
 - Simultaneous retention of all four datasets in the browser not tested.
-- Consolidation performance not measured; operational schema integration pending.
+- Consolidation performance not measured; operational configuration and product UI integration remain pending.
 - Synthetic fixture validation says nothing about operational spreadsheet compatibility.
 - Browser timings are individual imports; integrated sequential processing and consolidation
   are not measured. Node peak RSS is not browser memory.

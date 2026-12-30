@@ -21,7 +21,7 @@ import type { SourceProfile } from '../../src/domain/spreadsheet/types.ts'
 import { OoxmlStreamReader } from '../../src/infrastructure/spreadsheet/ooxmlStreamReader.ts'
 import { SheetJsReader, type SheetJsReaderConfig } from '../../src/infrastructure/spreadsheet/sheetJsReader.ts'
 import { readZipDirectory } from '../../src/infrastructure/spreadsheet/zipArchive.ts'
-import type { WorkerResponse } from '../../src/infrastructure/worker/protocol.ts'
+import type { WireSummary, WireWorkbookSummary, WorkerResponse } from '../../src/infrastructure/worker/protocol.ts'
 import { writeStreamingXlsx } from '../fixtures/streamingXlsx.ts'
 import { expectedTotals, type SyntheticSpec } from '../fixtures/syntheticData.ts'
 import { SCENARIOS } from './scenarioFiles.ts'
@@ -42,6 +42,18 @@ function readerFor(name: string): SpreadsheetReader {
   const config = CONFIGS[name]
   if (config === undefined) throw new Error(`Unknown engine ${name}`)
   return new SheetJsReader(config)
+}
+
+function wireRowsAccepted(summary: WireSummary | WireWorkbookSummary): number {
+  return 'rowsAccepted' in summary
+    ? summary.rowsAccepted
+    : summary.tables.reduce((total, table) => total + table.rowsAccepted, 0)
+}
+
+function wireChecksum(summary: WireSummary | WireWorkbookSummary): string {
+  return 'outputChecksum' in summary
+    ? summary.outputChecksum
+    : summary.tables.map((table) => `${table.tableId}:${table.outputChecksum}`).join('|')
 }
 
 const checksumOf = (store: RecordStore, profile: SourceProfile): string =>
@@ -182,7 +194,7 @@ async function runWorker(file: string, profileId: string, terminateAfterMs: numb
     worker.on('message', (response: WorkerResponse) => {
       if (timer !== undefined) clearTimeout(timer)
       void worker.terminate()
-      resolve({ terminated: false, response: response.type, ...(response.type === 'result' && response.ok ? { totalMs: Math.round(response.summary.timings.totalMs), rows: response.summary.rowsAccepted } : {}) })
+      resolve({ terminated: false, response: response.type, ...(response.type === 'result' && response.ok ? { totalMs: Math.round(response.summary.timings.totalMs), rows: wireRowsAccepted(response.summary) } : {}) })
     })
     worker.on('error', (error: unknown) => resolve({ terminated: false, error: error instanceof Error ? error.message : String(error) }))
     if (terminateAfterMs > 0) {
@@ -364,8 +376,8 @@ async function runCancellation(engine: string, scale: number): Promise<void> {
   out['recoveryWallMs'] = Math.round(performance.now() - t1)
   out['recovered'] = done.type === 'result' && done.ok
   if (done.type === 'result' && done.ok) {
-    out['recoveryRows'] = done.summary.rowsAccepted
-    out['recoveryChecksum'] = done.summary.outputChecksum
+    out['recoveryRows'] = wireRowsAccepted(done.summary)
+    out['recoveryChecksum'] = wireChecksum(done.summary)
   }
   await worker.terminate()
   console.log(`RESULT ${JSON.stringify(out)}`)

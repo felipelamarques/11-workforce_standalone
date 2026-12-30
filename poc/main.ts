@@ -89,6 +89,7 @@ async function importBuffer(request: ImportRequest): Promise<unknown> {
       timeoutMs: request.timeoutMs ?? 120_000,
     })
     const detail = result.ok ? result.summary : { issues: result.issues.map((i) => `${i.code}: ${i.message}`) }
+    const acceptedRows = result.ok && 'rowsAccepted' in result.summary ? result.summary.rowsAccepted : undefined
     const outcome = {
       ok: result.ok,
       ...base,
@@ -99,7 +100,7 @@ async function importBuffer(request: ImportRequest): Promise<unknown> {
         ? {}
         : {
             expectedRows: request.expectedRows,
-            rowCountMatches: result.ok && result.summary.rowsAccepted === request.expectedRows,
+            rowCountMatches: acceptedRows === request.expectedRows,
           }),
       ...detail,
     }

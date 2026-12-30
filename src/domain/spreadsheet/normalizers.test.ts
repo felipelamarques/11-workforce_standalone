@@ -65,6 +65,19 @@ describe('normalizeCell', () => {
     expect(normalizeCell(0.5, 'ratio', ctx)).toEqual({ kind: 'value', value: 0.5 })
   })
 
+  it('keeps ratio units explicit and rejects ambiguous locale text unless configured', () => {
+    const strict = { ...ctx, strictNumericText: true }
+    expect(normalizeCell(0.5, 'ratio', strict)).toEqual({ kind: 'value', value: 0.5 })
+    expect(normalizeCell(1.25, 'ratio', strict)).toEqual({ kind: 'value', value: 1.25 })
+    expect(normalizeCell('50%', 'ratio', strict)).toEqual({ kind: 'value', value: 0.5 })
+    expect(normalizeCell('125%', 'ratio', strict)).toEqual({ kind: 'value', value: 1.25 })
+    expect(normalizeCell('1,25', 'number', strict)).toEqual({ kind: 'invalid', code: 'INVALID_NUMBER' })
+    expect(normalizeCell('1.234,50', 'number', {
+      ...strict,
+      numericText: { decimalSeparator: ',', groupSeparator: '.' },
+    })).toEqual({ kind: 'value', value: 1234.5 })
+  })
+
   it('flags cell errors and oversize text', () => {
     expect(normalizeCell({ error: '#N/A' }, 'text', ctx)).toEqual({ kind: 'invalid', code: 'CELL_ERROR' })
     expect(normalizeCell('x'.repeat(101), 'text', ctx)).toEqual({ kind: 'invalid', code: 'CELL_TOO_LONG' })

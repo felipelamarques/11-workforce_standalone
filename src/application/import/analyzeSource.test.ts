@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_IMPORT_LIMITS } from '../../domain/spreadsheet/limits.ts'
-import { AVAILABILITY_PROFILE } from '../../domain/spreadsheet/profiles.ts'
-import type { CellValue } from '../../domain/spreadsheet/types.ts'
+import { ALLOCATION_PROFILE, AVAILABILITY_PROFILE } from '../../domain/spreadsheet/profiles.ts'
+import type { CellValue, SourceProfile } from '../../domain/spreadsheet/types.ts'
 import {
   ReaderLimitError,
   type OpenWorkbook,
@@ -70,6 +70,86 @@ describe('analyzeSource', () => {
     expect(invalidDate?.count).toBe(10)
     expect(invalidDate?.samples).toHaveLength(DEFAULT_IMPORT_LIMITS.maxIssueSamplesPerCode)
     expect(result.summary.issues.find((i) => i.code === 'MISSING_VALUE')?.count).toBe(1)
+  })
+
+  it('keeps Phase 1 allocation missing-value behavior strict', async () => {
+    const result = await analyzeSource(
+      fakeReader([
+        ['Date', 'Employee ID', 'Scheduled Hours', 'Project Name'],
+        [45352, 'E1', 8, null],
+      ]),
+      input,
+      ALLOCATION_PROFILE,
+      options,
+    )
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.summary).toMatchObject({ rowsAccepted: 0, rowsRejected: 1 })
+      expect(result.summary.issues).toContainEqual(expect.objectContaining({
+        code: 'MISSING_VALUE',
+        count: 1,
+      }))
+    }
+  })
+
+  it('applies configured warning retention and counters to custom semantic fields', async () => {
+    const profile: SourceProfile = {
+      id: 'custom',
+      columns: [
+        {
+          field: 'date',
+          aliases: ['date'],
+          type: 'date',
+          required: true,
+          nullable: true,
+          businessRelevant: true,
+          missingValueSeverity: 'warning',
+          retainRecordWhenMissing: true,
+        },
+        {
+          field: 'employeeId',
+          aliases: ['employee id'],
+          type: 'id',
+          required: true,
+          nullable: true,
+          businessRelevant: true,
+          missingValueSeverity: 'warning',
+          retainRecordWhenMissing: true,
+        },
+        {
+          field: 'availableHours',
+          aliases: ['available hours'],
+          type: 'number',
+          required: true,
+          nullable: true,
+          businessRelevant: true,
+          missingValueSeverity: 'warning',
+          retainRecordWhenMissing: true,
+        },
+      ],
+    }
+    const result = await analyzeSource(
+      fakeReader([['Date', 'Employee ID', 'Available Hours'], [null, null, 0]]),
+      input,
+      profile,
+      options,
+    )
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.summary).toMatchObject({
+        rowsRead: 1,
+        rowsAccepted: 1,
+        rowsRejected: 0,
+        recordsRead: 1,
+        recordsRetained: 1,
+        recordsRejected: 0,
+        recordsWithWarnings: 1,
+        warningOccurrences: 2,
+      })
+      expect(result.store.valueAt(result.store.columnIndex('date'), 0)).toBeNull()
+      expect(result.store.valueAt(result.store.columnIndex('employeeId'), 0)).toBeNull()
+      expect(result.store.valueAt(result.store.columnIndex('availableHours'), 0)).toBe(0)
+    }
   })
 
   it('returns fatal issues when the schema is missing', async () => {

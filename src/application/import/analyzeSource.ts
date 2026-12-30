@@ -1,7 +1,8 @@
 import { epochDayToMonth, normalizeCell } from '../../domain/spreadsheet/normalizers.ts'
+import { resolveMissingValuePolicy } from '../../domain/spreadsheet/missingValuePolicy.ts'
 import { detectSchema } from '../../domain/spreadsheet/schemaDetection.ts'
 import type { ImportLimits } from '../../domain/spreadsheet/limits.ts'
-import type { ImportIssue, IssueCode, SourceProfile, SpreadsheetFormat } from '../../domain/spreadsheet/types.ts'
+import type { ColumnSpec, ImportIssue, IssueCode, SourceProfile, SpreadsheetFormat } from '../../domain/spreadsheet/types.ts'
 import type { SpreadsheetInput, SpreadsheetReader } from '../ports/spreadsheetReader.ts'
 import { ReaderLimitError } from '../ports/spreadsheetReader.ts'
 import { RecordStore } from './recordStore.ts'
@@ -35,6 +36,11 @@ export interface ImportSummary {
   readonly rowsAccepted: number
   readonly rowsRejected: number
   readonly rowsBlank: number
+  readonly recordsRead: number
+  readonly recordsRetained: number
+  readonly recordsRejected: number
+  readonly recordsWithWarnings: number
+  readonly warningOccurrences: number
   // Header detection only scans the first rows of every sheet; unselected sheets are not imported.
   readonly sheetsInspected: number
   readonly headerScanRows: number
@@ -121,6 +127,8 @@ export async function analyzeSource(
     let accepted = 0
     let rejected = 0
     let blank = 0
+    let recordsWithWarnings = 0
+    let warningOccurrences = 0
     const normalizeStart = now()
     const parseAtStart = workbook.metrics().parseMs
 
@@ -137,6 +145,7 @@ export async function analyzeSource(
         let rowBlank = true
         let rowValid = true
         const missingFields: string[] = []
+        const missingWarnings: { readonly field: string; readonly severity: NonNullable<ColumnSpec['missingValueSeverity']> }[] = []
 
         for (const [i, spec] of specs.entries()) {
           const cell = row[i] ?? null
@@ -146,8 +155,13 @@ export async function analyzeSource(
           })
           if (result.kind === 'blank') {
             record[i] = null
-            // Reported only if the row turns out not to be entirely blank.
-            if (spec.required) missingFields.push(spec.field)
+            const policy = resolveMissingValuePolicy(spec)
+            if (policy.diagnosticSeverity !== undefined) {
+              missingWarnings.push({ field: spec.field, severity: policy.diagnosticSeverity })
+            } else if (!policy.retainRecord) {
+              missingFields.push(spec.field)
+            }
+            if (!policy.retainRecord) rowValid = false
             continue
           }
           rowBlank = false
@@ -170,6 +184,22 @@ export async function analyzeSource(
         if (rowBlank) {
           blank += 1
           continue
+        }
+        let rowWarningOccurrences = 0
+        for (const missing of missingWarnings) {
+          collector.add({
+            severity: missing.severity,
+            code: 'MISSING_VALUE',
+            message: `Missing value in business-relevant column "${missing.field}".`,
+            sheet: schema.sheetName,
+            row: rowNumber,
+            column: missing.field,
+          })
+          if (missing.severity === 'warning') rowWarningOccurrences += 1
+        }
+        if (rowWarningOccurrences > 0) {
+          recordsWithWarnings += 1
+          warningOccurrences += rowWarningOccurrences
         }
         for (const field of missingFields) {
           collector.add({
@@ -211,6 +241,11 @@ export async function analyzeSource(
         rowsAccepted: accepted,
         rowsRejected: rejected,
         rowsBlank: blank,
+        recordsRead: rowsRead - blank,
+        recordsRetained: accepted,
+        recordsRejected: rejected,
+        recordsWithWarnings,
+        warningOccurrences,
         sheetsInspected: probes.length,
         headerScanRows: limits.maxHeaderScanRows,
         months,

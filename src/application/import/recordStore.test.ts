@@ -23,4 +23,28 @@ describe('RecordStore', () => {
     store.forEachDate('date', (day) => seen.push(day))
     expect(seen).toEqual([10])
   })
+
+  it('retains source row numbers only when requested', () => {
+    const store = new RecordStore(AVAILABILITY_PROFILE.columns, true)
+    store.append([10, 'A1', 8], 42)
+    expect(store.sourceRowAt(0)).toBe(42)
+    expect(new RecordStore(AVAILABILITY_PROFILE.columns).sourceRowAt(0)).toBeNull()
+  })
+
+  it('exposes normalized identifier keys without replacing the original value', () => {
+    const store = new RecordStore(AVAILABILITY_PROFILE.columns)
+    store.append([10, '000123', 8])
+    const employeeColumn = store.columnIndex('employeeId')
+    expect(store.valueAt(employeeColumn, 0)).toBe('000123')
+    expect(store.comparisonKeyAt('employeeId', 0)).toBe('123')
+    expect(store.comparisonKeyAt('availableHours', 0)).toBeNull()
+  })
+
+  it('supports smaller chunks for multi-table workbooks without changing the legacy default', () => {
+    const compact = new RecordStore(AVAILABILITY_PROFILE.columns, true, 8)
+    for (let index = 0; index < 257; index++) compact.append([index, `E${index}`, index], index + 1)
+    expect(compact.valueAt(0, 255)).toBe(255)
+    expect(compact.valueAt(0, 256)).toBe(256)
+    expect(compact.sourceRowAt(256)).toBe(257)
+  })
 })

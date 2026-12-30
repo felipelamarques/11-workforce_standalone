@@ -4,13 +4,14 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { analyzeSource } from '../../src/application/import/analyzeSource.ts'
 import { DEFAULT_IMPORT_LIMITS } from '../../src/domain/spreadsheet/limits.ts'
-import { ALLOCATION_PROFILE } from '../../src/domain/spreadsheet/profiles.ts'
+import { ALLOCATION_PROFILE, MAPPING_WORKBOOK_CONTRACT } from '../../src/domain/spreadsheet/profiles.ts'
 import { SheetJsReader } from '../../src/infrastructure/spreadsheet/sheetJsReader.ts'
 import { createImportHandler } from '../../src/infrastructure/worker/importHandler.ts'
 import type { WorkerResponse } from '../../src/infrastructure/worker/protocol.ts'
 import { ImportBusyError, ImportTimeoutError, WorkerImportClient, type WorkerLike } from '../../src/infrastructure/worker/WorkerImportClient.ts'
 import { ImportCancelledError } from '../../src/application/import/analyzeSource.ts'
 import { writeStreamingXlsx } from '../fixtures/streamingXlsx.ts'
+import { buildWorkbook } from '../fixtures/workbookBuilder.ts'
 import { expectedTotals, type SyntheticSpec } from '../fixtures/syntheticData.ts'
 
 const spec: SyntheticSpec = {
@@ -77,6 +78,71 @@ describe('streaming fixture writer and worker handler', () => {
     responses.length = 0
     handler.handle({ type: 'analyze', id: 3, profileId: 'nope', fileName: 'x.xlsx', buffer: new ArrayBuffer(1) })
     expect(await done()).toMatchObject({ type: 'failure', id: 3 })
+  })
+
+  it('rejects malformed workbook contracts in the Worker before opening the file', () => {
+    const responses: WorkerResponse[] = []
+    const handler = createImportHandler((response) => responses.push(response))
+    handler.handle({
+      type: 'analyze',
+      id: 4,
+      profileId: 'ignored',
+      profile: {
+        id: 'broken',
+        version: '1',
+        tables: [{ id: 'mapping', required: true, columns: [] }],
+      },
+      fileName: 'x.xlsx',
+      buffer: new ArrayBuffer(1),
+    })
+    expect(responses[0]).toMatchObject({ type: 'failure', id: 4 })
+    if (responses[0]?.type === 'failure') expect(responses[0].message).toContain('Invalid workbook contract configuration')
+  })
+
+  it('returns a complete multi-table contract result through the existing Worker protocol', async () => {
+    const bytes = buildWorkbook([
+      { name: 'Area Data', rows: [['Profit Center Description', 'Area'], ['00123 North', 'North']] },
+      { name: 'Project Data', rows: [['Project Name', 'Internal Category'], ['Alpha', 'Generic']] },
+    ])
+    const responses: WorkerResponse[] = []
+    const handler = createImportHandler((response) => responses.push(response))
+    handler.handle({
+      type: 'analyze',
+      id: 5,
+      profileId: 'ignored',
+      profile: MAPPING_WORKBOOK_CONTRACT,
+      fileName: 'mapping.xlsx',
+      buffer: bytes.slice().buffer,
+    })
+    const completed = await new Promise<WorkerResponse>((resolve, reject) => {
+      const timer = setInterval(() => {
+        const response = responses.find((item) => item.type === 'result' && item.id === 5)
+        if (response !== undefined) {
+          clearInterval(timer)
+          clearTimeout(timeout)
+          resolve(response)
+        }
+      }, 5)
+      const timeout = setTimeout(() => {
+        clearInterval(timer)
+        reject(new Error('Worker did not return the contract result.'))
+      }, 10_000)
+    })
+    expect(completed).toMatchObject({ type: 'result', id: 5, ok: true })
+    if (completed.type === 'result' && completed.ok) {
+      expect('kind' in completed.summary && completed.summary.kind).toBe('workbook-contract')
+      expect('tables' in completed.summary && completed.summary.tables.map((table) => table.tableId))
+        .toEqual(['area-mapping', 'project-mapping'])
+      if ('tables' in completed.summary) {
+        expect(completed.summary.tables[0]).toMatchObject({
+          recordsRead: 1,
+          recordsRetained: 1,
+          recordsRejected: 0,
+          recordsWithWarnings: 0,
+          warningOccurrences: 0,
+        })
+      }
+    }
   })
 })
 
