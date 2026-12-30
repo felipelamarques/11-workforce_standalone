@@ -1,4 +1,5 @@
 import { crc32, deflateRawSync } from 'node:zlib'
+import { escapeXml } from './xmlEscape.ts'
 
 export interface ZipPart {
   readonly name: string
@@ -86,9 +87,6 @@ const column = (index: number): string => {
   }
   return out
 }
-
-const escapeXml = (text: string): string =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 export function minimalOoxml(options: MinimalOoxmlOptions): Uint8Array {
   const sheetName = options.sheetName ?? 'Data'

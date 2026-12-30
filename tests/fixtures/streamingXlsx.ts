@@ -9,6 +9,7 @@ import {
   syntheticRow,
   type SyntheticSpec,
 } from './syntheticData.ts'
+import { escapeXml as xmlEscape } from './xmlEscape.ts'
 
 // Node-only streaming XLSX writer. SheetJS cannot write workbooks of benchmark
 // size, so this produces a valid OOXML package (shared strings, deflate, data
@@ -23,9 +24,6 @@ const columnLetters = (index: number): string => {
   } while (n >= 0)
   return out
 }
-
-const xmlEscape = (text: string): string =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 interface Entry {
   name: string
