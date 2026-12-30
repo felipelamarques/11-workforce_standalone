@@ -344,3 +344,9 @@ embeds that configuration and must not be published. The public build embeds no 
 configuration. A missing or invalid operational configuration fails the build.
 
 The monthly view is a preview, not yet the Pivot Months report or an export.
+
+The consolidation ignores exact duplicate source rows after the first occurrence.
+Distinct Overview rows are preserved. Availability and allocation are joined using
+both the normalized employee identifier and the row's Overview date interval.
+Other ICs is the residual between scheduled IC hours and the six mapped IC categories.
+Negative residuals and overlapping employee intervals are preserved and reported.

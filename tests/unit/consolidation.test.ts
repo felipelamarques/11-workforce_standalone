@@ -76,19 +76,63 @@ describe('monthly consolidation', () => {
     expect(sources.overview.length).toBe(5)
     expect(result.store.length).toBe(2)
     expect(result.store.sourceRowAt(1)).toBe(3)
-    expect(result.diagnostics).toMatchObject({ repeatedEmployeeMonthRows: 2, overviewOutsideMonth: 1, overviewUnresolved: 2 })
+    expect(result.diagnostics).toMatchObject({ repeatedEmployeeMonthRows: 1, overlappingEmployeeDateRanges: 1, overviewOutsideMonth: 1, overviewUnresolved: 2 })
     expect(values(result, 1)).toMatchObject({ employeeId: '001', internal1: 5 })
   })
-  it('rejects conflicting area or project mappings, and unknown internal categories', async () => {
+  it('discards exact source-row duplicates, while keeping distinct rows for one employee scoped to their own date intervals', async () => {
+    const base = inputs([
+      person('77', { startDate: start, endDate: day('2026-11-15'), scheduledHours: 1, scheduledInternalHours: 8 }),
+      person('77', { startDate: day('2026-11-16'), endDate: end, scheduledHours: 2, scheduledInternalHours: 10 }),
+      person('77', { startDate: start, endDate: day('2026-11-15'), scheduledHours: 1, scheduledInternalHours: 8 }),
+    ])
+    const sources: ConsolidationSources = { ...base, availability: build(AVAILABILITY_CONTRACT_PROFILE, [
+      { employeeId: '77', date: day('2026-11-05'), availableHours: 4 },
+      { employeeId: '77', date: day('2026-11-05'), availableHours: 4 },
+      { employeeId: '77', date: day('2026-11-20'), availableHours: 6 },
+    ]), allocation: build(ALLOCATION_CONTRACT_PROFILE, [
+      { employeeId: '77', date: day('2026-11-05'), projectName: 'example project', scheduledHours: 3 },
+      { employeeId: '77', date: day('2026-11-05'), projectName: 'example project', scheduledHours: 3 },
+      { employeeId: '77', date: day('2026-11-20'), projectName: 'example project', scheduledHours: 5 },
+    ]) }
+    const result = await run(sources)
+    expect(result.store.length).toBe(2)
+    expect(values(result, 0)).toMatchObject({ employeeId: '77', availableHours: 4, internal1: 3, internal7: 5, capacity: 13 })
+    expect(values(result, 1)).toMatchObject({ employeeId: '77', availableHours: 6, internal1: 5, internal7: 5, capacity: 18 })
+    expect(result.diagnostics).toMatchObject({
+      exactDuplicateOverviewRows: 1, exactDuplicateAvailabilityRows: 1, exactDuplicateAllocationRows: 1,
+      repeatedEmployeeMonthRows: 1, overlappingEmployeeDateRanges: 0,
+    })
+  })
+  it('routes unclassified allocation hours to residual Other ICs and warns when the residual is negative', async () => {
+    const base = inputs([person('77', { scheduledInternalHours: 12 })])
+    const sources: ConsolidationSources = { ...base,
+      projects: build(PROJECT_MAPPING_PROFILE, [{ projectName: 'unclassified', internalCategory: 'Future category' }]),
+      allocation: build(ALLOCATION_CONTRACT_PROFILE, [
+      { employeeId: '77', date: start, projectName: 'unclassified', scheduledHours: 5 },
+      ]),
+      availability: build(AVAILABILITY_CONTRACT_PROFILE, [{ employeeId: '77', date: start, availableHours: 1 }]),
+    }
+    const positive = await run(sources)
+    expect(values(positive, 0)).toMatchObject({ internal1: 0, internal7: 12 })
+
+    const negative = await run({ ...sources,
+      overview: build(OVERVIEW_FULL_PROFILE, [person('77', { scheduledInternalHours: 4 })]),
+      projects: build(PROJECT_MAPPING_PROFILE, [{ projectName: 'mapped', internalCategory: 'IC 1' }]),
+      allocation: build(ALLOCATION_CONTRACT_PROFILE, [{ employeeId: '77', date: start, projectName: 'mapped', scheduledHours: 7 }]),
+    })
+    expect(values(negative, 0)).toMatchObject({ internal1: 7, internal7: -3 })
+    expect(negative.diagnostics.negativeOtherInternalRows).toBe(1)
+  })
+  it('reports only conflicting area or project targets as a broken De-Para', async () => {
     await expect(run({ ...inputs(), areas: build(AREA_MAPPING_PROFILE, [
       { profitCenterDescription: '123', area: 'North' }, { profitCenterDescription: '123 - X', area: 'South' },
-    ]) })).rejects.toThrow(/De-Para de áreas/)
+    ]) })).rejects.toThrow(/De\/Para quebrado: Profit Center 123/)
     await expect(run({ ...inputs(), projects: build(PROJECT_MAPPING_PROFILE, [
       { projectName: 'x', internalCategory: 'IC 1' }, { projectName: 'X', internalCategory: 'IC 2' },
-    ]) })).rejects.toThrow(/De-Para de projetos/)
-    await expect(run({ ...inputs(), projects: build(PROJECT_MAPPING_PROFILE, [
-      { projectName: 'x', internalCategory: 'Unknown' },
-    ]) })).rejects.toThrow(/categoria desconhecida/)
+    ]) })).rejects.toThrow(/De\/Para quebrado: projeto "X" aponta para mais de uma categoria IC/)
+    await expect(run({ ...inputs(), areas: build(AREA_MAPPING_PROFILE, [
+      { profitCenterDescription: '123', area: 'North' }, { profitCenterDescription: '123 - X', area: 'North' },
+    ]) })).resolves.toMatchObject({ store: { length: 2 } })
   })
   it('validates category configuration, including aliases across slots', () => {
     expect(() => parseConsolidationConfig({ internalCategories: [] })).toThrow()

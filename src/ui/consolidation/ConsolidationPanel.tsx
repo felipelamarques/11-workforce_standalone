@@ -53,13 +53,19 @@ export default function ConsolidationPanel({ manager, month, revision, confirmed
         <div><dt>Sem área no De-Para</dt><dd>{formatCount(result.diagnostics.unmappedAreaRows)}</dd></div>
         <div><dt>Sem registro de disponibilidade</dt><dd>{formatCount(result.diagnostics.noAvailabilityRows)}</dd></div>
         <div><dt>Sem IC mapeado em alocação</dt><dd>{formatCount(result.diagnostics.noInternalCodeRows)}</dd></div>
+        <div><dt>Duplicatas exatas descartadas</dt><dd>{formatCount(result.diagnostics.exactDuplicateOverviewRows + result.diagnostics.exactDuplicateAllocationRows + result.diagnostics.exactDuplicateAvailabilityRows)}</dd></div>
+        <div><dt>Outros ICs negativos</dt><dd>{formatCount(result.diagnostics.negativeOtherInternalRows)}</dd></div>
         <div><dt>Visão Geral fora da competência</dt><dd>{formatCount(result.diagnostics.overviewOutsideMonth)}</dd></div>
         <div><dt>ICs com horas e matrícula identificadas</dt><dd>{formatCount(result.diagnostics.allocationMatched)}</dd></div>
         <div><dt>Matrículas de disponibilidade sem Visão Geral</dt><dd>{formatCount(result.diagnostics.availabilityWithoutOverview)}</dd></div>
         <div><dt>Matrículas com IC sem Visão Geral</dt><dd>{formatCount(result.diagnostics.allocationWithoutOverview)}</dd></div>
       </dl>
       {result.diagnostics.overviewUnresolved > 0 && <p className="text-warning">Visão Geral: {formatCount(result.diagnostics.overviewUnresolved)} registros sem competência inequívoca permanecem na origem e não foram consolidados.</p>}
-      {result.diagnostics.repeatedEmployeeMonthRows > 0 && <p className="text-warning">Visão Geral: {formatCount(result.diagnostics.repeatedEmployeeMonthRows)} registros com matrícula repetida no mês foram mantidos. As horas complementares podem se repetir; confira antes de usar os totais.</p>}
+      {result.diagnostics.exactDuplicateOverviewRows + result.diagnostics.exactDuplicateAllocationRows + result.diagnostics.exactDuplicateAvailabilityRows > 0 &&
+        <p className="text-warning">Duplicatas exatamente iguais foram desconsideradas: Visão Geral {formatCount(result.diagnostics.exactDuplicateOverviewRows)}, Alocação {formatCount(result.diagnostics.exactDuplicateAllocationRows)} e Disponibilidade {formatCount(result.diagnostics.exactDuplicateAvailabilityRows)}.</p>}
+      {result.diagnostics.repeatedEmployeeMonthRows > 0 && <p className="text-warning">Visão Geral: {formatCount(result.diagnostics.repeatedEmployeeMonthRows)} linhas distintas da mesma matrícula foram mantidas e cruzadas pelo respectivo período.</p>}
+      {result.diagnostics.overlappingEmployeeDateRanges > 0 && <p className="text-warning">Visão Geral: {formatCount(result.diagnostics.overlappingEmployeeDateRanges)} pares de períodos da mesma matrícula se sobrepõem. Registros foram mantidos; confira os totais complementares.</p>}
+      {result.diagnostics.negativeOtherInternalRows > 0 && <p className="text-warning">Outros ICs ficou negativo em {formatCount(result.diagnostics.negativeOtherInternalRows)} registros porque a soma das categorias mapeadas excede as Horas programadas IC. Os valores foram preservados.</p>}
       {result.diagnostics.overviewMissingId > 0 && <p className="text-warning">Visão Geral: {formatCount(result.diagnostics.overviewMissingId)} registros sem matrícula, mantidos sem cruzamento.</p>}
       {(result.diagnostics.allocationMissingDate + result.diagnostics.availabilityMissingDate + result.diagnostics.allocationMissingKeyOrHours + result.diagnostics.availabilityMissingKeyOrHours > 0) &&
         <p className="text-warning">Alocação e Disponibilidade possuem registros com datas, chaves ou valores ausentes. Confira os diagnósticos de importação.</p>}
