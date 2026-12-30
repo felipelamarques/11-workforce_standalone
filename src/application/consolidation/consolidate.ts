@@ -2,7 +2,7 @@ import { extractProfitCenterCode, normalizeProjectName } from '../../domain/spre
 import { isoToEpochDay } from '../../domain/spreadsheet/normalizers.ts'
 import { RecordStore, type ReadonlyRecordStore, type StoredValue } from '../import/recordStore.ts'
 import { storeChecksum } from '../import/storeChecksum.ts'
-import { categoryIndex, categoryKey, CATEGORY_NORMALIZATION, type ConsolidationConfig, type InternalField } from './consolidationConfig.ts'
+import { categoryIndex, categoryKey, CATEGORY_NORMALIZATION, type ConsolidationConfig, type InternalField, IC_FIELDS } from './consolidationConfig.ts'
 import { MONTH_COLUMNS, MONTH_FIELDS } from './monthColumns.ts'
 
 export interface ConsolidationSources {
@@ -17,9 +17,14 @@ export interface ConsolidationDiagnostics {
   overviewUnresolved: number
   overviewMissingId: number
   repeatedEmployeeMonthRows: number
+  overlappingEmployeeDateRanges: number
+  exactDuplicateOverviewRows: number
+  exactDuplicateAllocationRows: number
+  exactDuplicateAvailabilityRows: number
   unmappedAreaRows: number
   noAvailabilityRows: number
   noInternalCodeRows: number
+  negativeOtherInternalRows: number
   allocationInMonth: number
   allocationMatched: number
   allocationMissingDate: number
@@ -39,6 +44,9 @@ export interface ConsolidationResult {
 }
 
 type Hours = { sum: number; known: number }
+type DailyHours = Map<number, Hours>
+type DailyInternalHours = Map<number, Map<InternalField, Hours>>
+
 function accumulate(previous: Hours | undefined, hours: StoredValue): Hours {
   const entry = previous ?? { sum: 0, known: 0 }
   if (typeof hours === 'number') { entry.sum += hours; entry.known++ }
@@ -60,31 +68,96 @@ function requireColumns(store: ReadonlyRecordStore, fields: readonly string[]): 
 function sourceRow(store: ReadonlyRecordStore, row: number): number {
   return store.sourceRowAt(row) ?? row + 2
 }
+function exactRowKey(store: ReadonlyRecordStore, row: number, columns: readonly number[]): string {
+  return JSON.stringify(columns.map(column => store.valueAt(column, row)))
+}
+function addDaily(map: Map<string, DailyHours>, id: string, day: number, hours: StoredValue): void {
+  const dates = map.get(id) ?? new Map<number, Hours>()
+  dates.set(day, accumulate(dates.get(day), hours))
+  map.set(id, dates)
+}
+function addDailyInternal(map: Map<string, DailyInternalHours>, id: string, day: number,
+  category: InternalField, hours: StoredValue): void {
+  const dates = map.get(id) ?? new Map<number, Map<InternalField, Hours>>()
+  const categories = dates.get(day) ?? new Map<InternalField, Hours>()
+  categories.set(category, accumulate(categories.get(category), hours))
+  dates.set(day, categories)
+  map.set(id, dates)
+}
+function rangeHours(dates: DailyHours | undefined, first: number, after: number): Hours | undefined {
+  if (!dates) return undefined
+  let found = false
+  const result: Hours = { sum: 0, known: 0 }
+  for (let day = first; day < after; day++) {
+    const entry = dates.get(day)
+    if (!entry) continue
+    found = true
+    result.sum += entry.sum
+    result.known += entry.known
+  }
+  return found ? result : undefined
+}
+function rangeCategoryHours(dates: DailyInternalHours | undefined, category: InternalField,
+  first: number, after: number): Hours | undefined {
+  if (!dates) return undefined
+  let found = false
+  const result: Hours = { sum: 0, known: 0 }
+  for (let day = first; day < after; day++) {
+    const entry = dates.get(day)?.get(category)
+    if (!entry) continue
+    found = true
+    result.sum += entry.sum
+    result.known += entry.known
+  }
+  return found ? result : undefined
+}
 
 function makeMappings(sources: ConsolidationSources, config: ConsolidationConfig) {
   const areas = new Map<string, string>()
-  const projects = new Map<string, InternalField>()
+  const projects = new Map<string, InternalField | null>()
   const categories = categoryIndex(config)
   const { areas: areaStore, projects: projectStore } = sources
   requireColumns(areaStore, ['profitCenterDescription', 'area'])
   requireColumns(projectStore, ['projectName', 'internalCategory'])
+  const areaCode = areaStore.columnIndex('profitCenterDescription')
+  const areaTarget = areaStore.columnIndex('area')
+  const areaRows = new Map<string, number>()
   for (let row = 0; row < areaStore.length; row++) {
-    const code = extractProfitCenterCode(text(areaStore.valueAt(areaStore.columnIndex('profitCenterDescription'), row)))
-    const area = text(areaStore.valueAt(areaStore.columnIndex('area'), row))
-    if (!code || !area || (areas.has(code) && areas.get(code) !== area)) {
-      throw new Error('De-Para de áreas inválido ou conflitante. Linha ' + sourceRow(areaStore, row) + '.')
+    const code = extractProfitCenterCode(text(areaStore.valueAt(areaCode, row)))
+    const area = text(areaStore.valueAt(areaTarget, row))
+    if (!code || !area) {
+      throw new Error('Mapeamento de Área inválido: Profit Center ou Área vazios/inválidos na linha ' + sourceRow(areaStore, row) + '.')
+    }
+    const previous = areas.get(code)
+    if (previous !== undefined && previous !== area) {
+      throw new Error('De/Para quebrado: Profit Center ' + code + ' aponta para as Áreas "' + previous +
+        '" e "' + area + '" (linhas ' + areaRows.get(code) + ' e ' + sourceRow(areaStore, row) + ').')
     }
     areas.set(code, area)
+    areaRows.set(code, sourceRow(areaStore, row))
   }
+  const projectColumn = projectStore.columnIndex('projectName')
+  const categoryColumn = projectStore.columnIndex('internalCategory')
+  const projectRows = new Map<string, number>()
+  const projectTargets = new Map<string, string>()
   for (let row = 0; row < projectStore.length; row++) {
-    const name = normalizeProjectName(text(projectStore.valueAt(projectStore.columnIndex('projectName'), row)), CATEGORY_NORMALIZATION)
-    const category = categories.get(categoryKey(text(projectStore.valueAt(projectStore.columnIndex('internalCategory'), row))))
-    if (!name || !category || (projects.has(name) && projects.get(name) !== category)) {
-      throw new Error('De-Para de projetos contém categoria desconhecida ou conflito. Linha ' + sourceRow(projectStore, row) + '.')
+    const name = normalizeProjectName(text(projectStore.valueAt(projectColumn, row)), CATEGORY_NORMALIZATION)
+    const rawCategory = text(projectStore.valueAt(categoryColumn, row))
+    const category = categories.get(categoryKey(rawCategory))
+    if (!name || !rawCategory) {
+      throw new Error('Mapeamento de IC inválido: projeto ou categoria vazios na linha ' + sourceRow(projectStore, row) + '.')
     }
-    projects.set(name, category)
+    const target = category ?? `unconfigured:${categoryKey(rawCategory)}`
+    const previousTarget = projectTargets.get(name)
+    if (previousTarget !== undefined && target !== previousTarget) {
+      throw new Error('De/Para quebrado: projeto "' + text(projectStore.valueAt(projectColumn, row)) +
+        '" aponta para mais de uma categoria IC (linhas ' + projectRows.get(name) + ' e ' + sourceRow(projectStore, row) + ').')
+    }
+    projects.set(name, category ?? null)
+    projectTargets.set(name, target)
+    if (!projectRows.has(name)) projectRows.set(name, sourceRow(projectStore, row))
   }
-  if (!areas.size || !projects.size) throw new Error('De-Para incompleto.')
+  if (!areas.size || !projects.size) throw new Error('De/Para incompleto: tabelas de Área e IC precisam ter dados.')
   return { areas, projects }
 }
 
@@ -92,8 +165,7 @@ export function throwIfCancelled(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('Consolidação cancelada.', 'AbortError')
 }
 
-// Monthly inputs are already normalized. Yield periodically so the UI can
-// process cancellation and source replacement, without copying input buffers.
+// Consolidation is scoped by employee and by the Overview row's exact date interval.
 export async function consolidateMonth(sources: ConsolidationSources, month: string, config: ConsolidationConfig,
   signal?: AbortSignal): Promise<ConsolidationResult> {
   const started = performance.now()
@@ -112,28 +184,40 @@ export async function consolidateMonth(sources: ConsolidationSources, month: str
   const { areas, projects } = makeMappings(sources, config)
   const diagnostics: ConsolidationDiagnostics = {
     overviewOutsideMonth: 0, overviewUnresolved: 0, overviewMissingId: 0, repeatedEmployeeMonthRows: 0,
-    unmappedAreaRows: 0, noAvailabilityRows: 0, noInternalCodeRows: 0, allocationInMonth: 0, allocationMatched: 0,
-    allocationMissingDate: 0, allocationMissingKeyOrHours: 0, availabilityInMonth: 0,
-    availabilityMissingDate: 0, availabilityMissingKeyOrHours: 0, availabilityWithoutOverview: 0, allocationWithoutOverview: 0,
+    overlappingEmployeeDateRanges: 0,
+    exactDuplicateOverviewRows: 0, exactDuplicateAllocationRows: 0, exactDuplicateAvailabilityRows: 0,
+    unmappedAreaRows: 0, noAvailabilityRows: 0, noInternalCodeRows: 0, negativeOtherInternalRows: 0,
+    allocationInMonth: 0, allocationMatched: 0, allocationMissingDate: 0, allocationMissingKeyOrHours: 0,
+    availabilityInMonth: 0, availabilityMissingDate: 0, availabilityMissingKeyOrHours: 0,
+    availabilityWithoutOverview: 0, allocationWithoutOverview: 0,
   }
   const checkpoint = async () => { await new Promise<void>(resolve => setTimeout(resolve, 0)); throwIfCancelled(signal) }
-  const available = new Map<string, Hours>()
+  const available = new Map<string, DailyHours>()
   const availDate = availability.columnIndex('date'), availHours = availability.columnIndex('availableHours')
+  const availId = availability.columnIndex('employeeId')
+  const availSeen = new Set<string>()
   for (let row = 0; row < availability.length; row++) {
     if ((row & 16383) === 0) await checkpoint()
+    const identity = exactRowKey(availability, row, [availDate, availId, availHours])
+    if (availSeen.has(identity)) { diagnostics.exactDuplicateAvailabilityRows++; continue }
+    availSeen.add(identity)
     const day = availability.valueAt(availDate, row)
     if (day === null) diagnostics.availabilityMissingDate++
     if (!inMonth(day)) continue
     diagnostics.availabilityInMonth++
     const id = keyAt(availability, row), hours = availability.valueAt(availHours, row)
     if (!id || hours === null) diagnostics.availabilityMissingKeyOrHours++
-    if (id) available.set(id, accumulate(available.get(id), hours))
+    if (id) addDaily(available, id, day, hours)
   }
-  const internal = new Map<string, Map<InternalField, Hours>>()
+  const internal = new Map<string, DailyInternalHours>()
   const allocateDate = allocation.columnIndex('date'), allocateHours = allocation.columnIndex('scheduledHours')
-  const projectName = allocation.columnIndex('projectName')
+  const allocateId = allocation.columnIndex('employeeId'), projectName = allocation.columnIndex('projectName')
+  const allocationSeen = new Set<string>()
   for (let row = 0; row < allocation.length; row++) {
     if ((row & 16383) === 0) await checkpoint()
+    const identity = exactRowKey(allocation, row, [allocateDate, allocateId, projectName, allocateHours])
+    if (allocationSeen.has(identity)) { diagnostics.exactDuplicateAllocationRows++; continue }
+    allocationSeen.add(identity)
     const day = allocation.valueAt(allocateDate, row)
     if (day === null) diagnostics.allocationMissingDate++
     if (!inMonth(day)) continue
@@ -143,18 +227,21 @@ export async function consolidateMonth(sources: ConsolidationSources, month: str
     if (!id || hours === null || !name) diagnostics.allocationMissingKeyOrHours++
     const category = projects.get(normalizeProjectName(name, CATEGORY_NORMALIZATION))
     if (!category || !id) continue
-    const sums = internal.get(id) ?? new Map<InternalField, Hours>()
-    sums.set(category, accumulate(sums.get(category), hours))
-    internal.set(id, sums)
+    addDailyInternal(internal, id, day, category, hours)
     if (hours !== null) diagnostics.allocationMatched++
   }
   const startDate = overview.columnIndex('startDate'), endDate = overview.columnIndex('endDate')
   const directColumns = MONTH_FIELDS.map(field => overview.columnIndex(field))
   const store = new RecordStore(MONTH_COLUMNS, true)
-  const seen = new Map<string, number>()
+  const seenEmployee = new Map<string, number>()
+  const rangesByEmployee = new Map<string, Array<{ first: number; end: number }>>()
+  const overviewSeen = new Set<string>()
   for (let row = 0; row < overview.length; row++) {
     if ((row & 4095) === 0) await checkpoint()
     const start = overview.valueAt(startDate, row), end = overview.valueAt(endDate, row)
+    const identity = JSON.stringify([start, end, ...directColumns.map(column => overview.valueAt(column, row))])
+    if (overviewSeen.has(identity)) { diagnostics.exactDuplicateOverviewRows++; continue }
+    overviewSeen.add(identity)
     if (typeof start !== 'number' || typeof end !== 'number' || start > end ||
       new Date(start * 86_400_000).toISOString().slice(0, 7) !== new Date(end * 86_400_000).toISOString().slice(0, 7)) {
       diagnostics.overviewUnresolved++
@@ -164,25 +251,42 @@ export async function consolidateMonth(sources: ConsolidationSources, month: str
     const id = keyAt(overview, row)
     if (!id) diagnostics.overviewMissingId++
     else {
-      const count = seen.get(id) ?? 0
-      if (count) diagnostics.repeatedEmployeeMonthRows += count === 1 ? 2 : 1
-      seen.set(id, count + 1)
+      const count = seenEmployee.get(id) ?? 0
+      if (count) diagnostics.repeatedEmployeeMonthRows++
+      seenEmployee.set(id, count + 1)
+      const ranges = rangesByEmployee.get(id) ?? []
+      for (const range of ranges) if (start <= range.end && end >= range.first) diagnostics.overlappingEmployeeDateRanges++
+      ranges.push({ first: start, end })
+      rangesByEmployee.set(id, ranges)
     }
     const code = extractProfitCenterCode(text(overview.valueAt(overview.columnIndex('profitCenter'), row)))
     const area = code ? areas.get(code) : undefined
     if (!area) diagnostics.unmappedAreaRows++
-    if (id && !available.has(id)) diagnostics.noAvailabilityRows++
-    if (id && !internal.has(id)) diagnostics.noInternalCodeRows++
-    const avail = id ? hoursValue(available.get(id)) : null
+    const availabilityRange = id ? rangeHours(available.get(id), start, end + 1) : undefined
+    if (id && !availabilityRange) diagnostics.noAvailabilityRows++
+    const avail = id ? hoursValue(availabilityRange) : null
+    const internalByCategory = IC_FIELDS.slice(0, 6).map(field =>
+      id ? rangeCategoryHours(internal.get(id), field, start, end + 1) : undefined)
     const scheduled = overview.valueAt(overview.columnIndex('scheduledHours'), row)
     const scheduledIC = overview.valueAt(overview.columnIndex('scheduledInternalHours'), row)
+    const knownCategoryHours = internalByCategory.map(hoursValue)
+    const otherInternal = typeof scheduledIC === 'number' && knownCategoryHours.every(value => typeof value === 'number')
+      ? scheduledIC - knownCategoryHours.reduce<number>((sum, value) => sum + (value as number), 0)
+      : null
+    if (typeof otherInternal === 'number' && otherInternal < 0) diagnostics.negativeOtherInternalRows++
+    const hasInternalRecord = internalByCategory.some(Boolean)
+    if (id && !hasInternalRecord) diagnostics.noInternalCodeRows++
     const capacity = [avail, scheduled, scheduledIC].reduce<number>((sum, value) => sum + (typeof value === 'number' ? value : 0), 0)
     if (!Number.isFinite(capacity)) throw new Error('Capacidade fora dos limites numéricos.')
     const record = MONTH_FIELDS.map((field, index): StoredValue => {
       if (field === 'area') return area ?? 'SemArea-DePara'
       if (field === 'capacity') return capacity
       if (field === 'availableHours') return avail
-      if (field.startsWith('internal')) return id ? hoursValue(internal.get(id)?.get(field as InternalField)) : null
+      if (field === 'internal7') return id ? otherInternal : null
+      if (field.startsWith('internal')) {
+        const categoryIndex = IC_FIELDS.indexOf(field as InternalField)
+        return id ? hoursValue(internalByCategory[categoryIndex]!) : null
+      }
       return overview.valueAt(directColumns[index]!, row)
     })
     store.append(record, sourceRow(overview, row))
@@ -190,8 +294,8 @@ export async function consolidateMonth(sources: ConsolidationSources, month: str
   if (!store.length || !diagnostics.allocationInMonth || !diagnostics.availabilityInMonth) {
     throw new Error('Não há competência comum entre as três bases temporais.')
   }
-  for (const id of available.keys()) if (!seen.has(id)) diagnostics.availabilityWithoutOverview++
-  for (const id of internal.keys()) if (!seen.has(id)) diagnostics.allocationWithoutOverview++
+  for (const id of available.keys()) if (!seenEmployee.has(id)) diagnostics.availabilityWithoutOverview++
+  for (const id of internal.keys()) if (!seenEmployee.has(id)) diagnostics.allocationWithoutOverview++
   throwIfCancelled(signal)
   return { month, store, diagnostics, outputChecksum: storeChecksum(store, MONTH_FIELDS), elapsedMs: performance.now() - started }
 }
