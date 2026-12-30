@@ -147,8 +147,10 @@ dist/index.html
 
 Open this file directly in a compatible web browser.
 
-The initial HTML interface does not require a running
-backend server or Node.js installation on the end-user device.
+The HTML interface does not require a running backend server or Node.js
+installation on the end-user device. The development branch now provides a
+Portuguese import screen with four independently replaceable sources. Data is
+retained only in session memory; the Pivot remains disabled pending consolidation.
 
 Offline compatibility will be tested as new features are added.
 
@@ -173,10 +175,11 @@ output (for example, when a spreadsheet library is added).
 
 ## Spreadsheet Import PoC (v0.2.0, Phase 1)
 
-**Status.** The released product (v0.1.0) has no import feature. This section describes an
-implemented engine proof of concept that is **not wired into the product UI or the production
-build** (`dist/index.html` is unchanged). Operational schema integration, consolidation and
-the user interface are pending. The decision record is in
+**Status.** The released product (v0.1.0) has no import feature. In the development
+branch, Phase 2B integrates the engine into the production HTML through a shared
+inline Worker and a four-source session UI. Full browser homologation of the
+integrated build, operational schema configuration and consolidation remain pending.
+The summary-only PoC remains available separately. The engine decision record is in
 [`docs/adr/0001-spreadsheet-import-engine.md`](docs/adr/0001-spreadsheet-import-engine.md).
 
 OOXML (`.xlsx`) workbooks are read by a streaming reader (own ZIP reader, native
@@ -232,7 +235,8 @@ is retained. Browser peak memory was not measured.
 
 ### Known limitations
 
-- Production UI integration, operational schema mapping and consolidation are pending.
+- The integrated UI still requires offline browser homologation; operational schema
+  configuration and consolidation are pending.
 - Browser peak memory, Edge measurements and simultaneous retention of all datasets are not measured.
 - Fixtures are synthetic; real shared-string distributions may differ.
 - Legacy BIFF coverage is limited to generated workbooks.

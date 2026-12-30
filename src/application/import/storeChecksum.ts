@@ -1,8 +1,8 @@
-import type { RecordStore } from './recordStore.ts'
+import type { ReadonlyRecordStore } from './recordStore.ts'
 
 // Deterministic, order-sensitive digest of the normalized columns (cyrb53, 53 bits). It exists to
 // compare the output of different readers; it is not a cryptographic hash.
-export function storeChecksum(store: RecordStore, fields: readonly string[]): string {
+export function storeChecksum(store: ReadonlyRecordStore, fields: readonly string[]): string {
   let h1 = 0xdeadbeef
   let h2 = 0x41c6ce57
   const mix = (text: string): void => {

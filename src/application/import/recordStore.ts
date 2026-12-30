@@ -1,11 +1,12 @@
-import type { ColumnSpec } from '../../domain/spreadsheet/types.ts'
+import type { ColumnSpec, ColumnType } from '../../domain/spreadsheet/types.ts'
+import { DEFAULT_IMPORT_LIMITS } from '../../domain/spreadsheet/limits.ts'
 import { normalizeIdentifierKey } from '../../domain/spreadsheet/identifiers.ts'
 
 const CHUNK_BITS = 16
 
 export const NULL_DATE = -2_147_483_648
 
-type StoredValue = string | number | null
+export type StoredValue = string | number | null
 
 interface DateColumn {
   readonly kind: 'date'
@@ -33,9 +34,38 @@ function createColumn(spec: ColumnSpec): Column {
   return { kind: 'string', chunks: [], values: [''], index: new Map() }
 }
 
+// Structured-clone DTO: no class instances or interning Maps on the wire.
+export interface StoreTransferColumn {
+  readonly field: string
+  readonly type: ColumnType
+  readonly chunks: readonly (Int32Array | Float64Array | Uint32Array)[]
+  readonly values?: readonly string[]
+}
+
+export interface RecordStoreTransfer {
+  readonly version: 1
+  readonly rows: number
+  readonly chunkBits: number
+  readonly retainSourceRows: boolean
+  readonly columns: readonly StoreTransferColumn[]
+  readonly sourceRows: readonly Uint32Array[]
+}
+
+export interface ReadonlyRecordStore {
+  readonly length: number
+  columnIndex(field: string): number
+  valueAt(column: number, row: number): StoredValue
+  sourceRowAt(row: number): number | null
+  comparisonKeyAt(field: string, row: number): string | null
+  forEachDate(field: string, visit: (epochDay: number) => void): void
+  estimatedBytes(): number
+}
+
 // Compact columnar storage for normalized records. Strings are interned per column.
 export class RecordStore {
   private readonly columns: Column[]
+  private readonly specs: readonly Pick<ColumnSpec, 'field' | 'type'>[]
+  private sealed = false
   private readonly fieldIndex = new Map<string, number>()
   private readonly identifierFields = new Set<string>()
   private readonly sourceRows: Uint32Array[] = []
@@ -50,6 +80,7 @@ export class RecordStore {
       throw new RangeError('RecordStore chunk size is invalid.')
     }
     this.columns = specs.map(createColumn)
+    this.specs = specs.map(({ field, type }) => ({ field, type }))
     this.retainSourceRows = retainSourceRows
     this.chunkBits = chunkBits
     this.chunkSize = 1 << chunkBits
@@ -69,6 +100,7 @@ export class RecordStore {
   }
 
   append(values: readonly StoredValue[], sourceRow?: number): void {
+    if (this.sealed) throw new Error('RecordStore is read-only after transfer.')
     const offset = this.rows & this.chunkMask
     const isNewChunk = offset === 0
 
@@ -150,6 +182,84 @@ export class RecordStore {
       if (column.kind === 'string') for (const text of column.values) bytes += text.length * 2 + 32
     }
     return bytes
+  }
+
+  // Called once after analysis and checksum calculation. The caller MUST transfer
+  // these buffers, not clone them. A transferred/adopted store cannot be appended to.
+  exportTransfer(): { readonly dto: RecordStoreTransfer; readonly buffers: ArrayBuffer[] } {
+    if (this.sealed) throw new Error('RecordStore has already been sealed.')
+    const buffers: ArrayBuffer[] = []
+    const collect = (chunk: Int32Array | Float64Array | Uint32Array): void => {
+      if (!(chunk.buffer instanceof ArrayBuffer)) throw new Error('Unexpected shared buffer.')
+      buffers.push(chunk.buffer)
+    }
+    const columns = this.columns.map((column, index): StoreTransferColumn => {
+      const spec = this.specs[index]!
+      column.chunks.forEach(collect)
+      return {
+        ...spec,
+        chunks: column.chunks,
+        ...(column.kind === 'string' ? { values: column.values } : {}),
+      }
+    })
+    this.sourceRows.forEach(collect)
+    this.sealed = true
+    return {
+      dto: { version: 1, rows: this.rows, chunkBits: this.chunkBits, retainSourceRows: this.retainSourceRows,
+        columns, sourceRows: this.sourceRows },
+      buffers,
+    }
+  }
+
+  // Adopt the actual received buffers. Validate shape and the contract projection,
+  // including omission of optional columns, without materializing records or rebuilding
+  // string interning maps. The trusted worker has already normalized cell contents.
+  static adoptTransfer(dto: RecordStoreTransfer, contractColumns: readonly ColumnSpec[]): ReadonlyRecordStore {
+    const invalid = (): never => { throw new Error('Invalid RecordStore transfer.') }
+    if (!dto || dto.version !== 1 || !Number.isInteger(dto.rows) || dto.rows < 0 ||
+      dto.rows > DEFAULT_IMPORT_LIMITS.maxRows || !Number.isInteger(dto.chunkBits) ||
+      dto.chunkBits < 8 || dto.chunkBits > CHUNK_BITS || typeof dto.retainSourceRows !== 'boolean' ||
+      !Array.isArray(dto.columns) || !Array.isArray(dto.sourceRows)) invalid()
+    const size = 1 << dto.chunkBits
+    const count = Math.ceil(dto.rows / size)
+    const actual = new Set(dto.columns.map((column) => column.field))
+    const specs = contractColumns.filter((spec) => actual.has(spec.field))
+    if (specs.length !== dto.columns.length || specs.length === 0 ||
+      contractColumns.some((spec) => spec.required && !actual.has(spec.field))) invalid()
+    const store = new RecordStore(specs, dto.retainSourceRows, dto.chunkBits)
+    const seen = new Set<ArrayBuffer>()
+    const checkChunks = (chunks: readonly (Int32Array | Float64Array | Uint32Array)[], kind: Column['kind']): void => {
+      if (!Array.isArray(chunks) || chunks.length !== count) invalid()
+      for (const chunk of chunks) {
+        if (!(kind === 'date' ? chunk instanceof Int32Array : kind === 'number' ? chunk instanceof Float64Array : chunk instanceof Uint32Array) ||
+          chunk.length !== size || chunk.byteOffset !== 0 || !(chunk.buffer instanceof ArrayBuffer) ||
+          chunk.byteLength !== chunk.buffer.byteLength || seen.has(chunk.buffer)) invalid()
+        seen.add(chunk.buffer as ArrayBuffer)
+      }
+    }
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i]!
+      const column = dto.columns[i]!
+      const destination = store.columns[i]!
+      if (column.field !== spec.field || column.type !== spec.type) invalid()
+      checkChunks(column.chunks, destination.kind)
+      if (destination.kind === 'string') {
+        if (!Array.isArray(column.values) || column.values.length < 1 || column.values.length > dto.rows + 1 ||
+          column.values[0] !== '' || column.values.some((value: unknown) => typeof value !== 'string')) invalid()
+        store.columns[i] = { kind: 'string', chunks: column.chunks as Uint32Array[],
+          values: column.values as string[], index: new Map() }
+      } else {
+        if (column.values !== undefined) invalid()
+        if (destination.kind === 'date') store.columns[i] = { kind: 'date', chunks: column.chunks as Int32Array[] }
+        else store.columns[i] = { kind: 'number', chunks: column.chunks as Float64Array[] }
+      }
+    }
+    if (dto.retainSourceRows) checkChunks(dto.sourceRows, 'string')
+    else if (dto.sourceRows.length !== 0) invalid()
+    store.sourceRows.push(...dto.sourceRows)
+    store.rows = dto.rows
+    store.sealed = true
+    return store
   }
 
   private intern(column: StringColumn, value: StoredValue): number {

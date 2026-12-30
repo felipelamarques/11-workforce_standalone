@@ -18,7 +18,7 @@ function isContractInput(input: unknown): boolean {
 
 // Environment-neutral message handler; the Worker entry point only wires postMessage.
 export function createImportHandler(
-  post: (response: WorkerResponse) => void,
+  post: (response: WorkerResponse, transfer?: Transferable[]) => void,
   limits: ImportLimits = DEFAULT_IMPORT_LIMITS,
 ): ImportHandler {
   const running = new Map<number, AbortController>()
@@ -51,6 +51,10 @@ export function createImportHandler(
       post({ type: 'failure', id: request.id, message: 'Unknown profile.' })
       return
     }
+    if (request.retainStores === true && contract === undefined) {
+      post({ type: 'failure', id: request.id, message: 'Retained stores require a workbook contract.' })
+      return
+    }
     const controller = new AbortController()
     running.set(request.id, controller)
     const reader = new RoutingSpreadsheetReader(request.engine ?? 'auto', request.config)
@@ -71,27 +75,38 @@ export function createImportHandler(
           })
           return
         }
+        // Compute the existing checksums before any buffer ownership is moved.
+        const tables = result.summary.tables.map((tableSummary) => {
+          const table = contract?.tables.find((candidate) => candidate.id === tableSummary.tableId)
+          const store = result.stores.get(tableSummary.tableId)
+          if (table === undefined || store === undefined) throw new Error('Workbook analysis returned an incomplete table result.')
+          return {
+            ...tableSummary,
+            months: [...tableSummary.months.entries()],
+            storeBytes: store.estimatedBytes(),
+            outputChecksum: storeChecksum(store, table.columns.map((spec) => spec.field)),
+          }
+        })
+        const transfer: Transferable[] = []
+        const retention = request.retainStores === true ? {
+          contractId: contract.id,
+          contractVersion: contract.version,
+          tables: tables.map(({ tableId }) => {
+            const store = result.stores.get(tableId)
+            if (store === undefined) throw new Error('Missing retained table.')
+            const exported = store.exportTransfer()
+            for (const buffer of exported.buffers) transfer.push(buffer)
+            return { tableId, store: exported.dto }
+          }),
+        } : undefined
         post({
           type: 'result',
           id: request.id,
           ok: true,
-          summary: {
-            kind: 'workbook-contract',
-            ...result.summary,
-            tables: result.summary.tables.map((tableSummary) => {
-              const table = contract?.tables.find((candidate) => candidate.id === tableSummary.tableId)
-              const store = result.stores.get(tableSummary.tableId)
-              if (table === undefined || store === undefined) throw new Error('Workbook analysis returned an incomplete table result.')
-              return {
-                ...tableSummary,
-                months: [...tableSummary.months.entries()],
-                storeBytes: store.estimatedBytes(),
-                outputChecksum: storeChecksum(store, table.columns.map((spec) => spec.field)),
-              }
-            }),
-          },
+          summary: { kind: 'workbook-contract', ...result.summary, tables },
+          ...(retention === undefined ? {} : { retention }),
           ...engineField,
-        })
+        }, transfer)
         return
       }
 

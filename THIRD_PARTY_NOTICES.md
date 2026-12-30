@@ -6,7 +6,7 @@
 - License: Apache License 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>)
 - Source of the vendored artifact: <https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz>
 - Vendored at `vendor/xlsx-0.20.3.tgz` and referenced as `file:vendor/xlsx-0.20.3.tgz`.
-  The full license text is shipped in the tarball (`package/LICENSE`).
+  The full license text is shipped in the tarball (`package/LICENSE`) and replicated verbatim in `licenses/SheetJS-Apache-2.0.txt`.
 - The package is used unmodified. It is bundled into the application only when the
   spreadsheet import feature is built into a distributed artifact; any such artifact must
   keep this notice and the Apache-2.0 license text available to recipients.
@@ -35,7 +35,7 @@ verified download (trust on first use).
 - Known risks: char-by-char JavaScript parser (CPU bound); namespaces are not resolved
   (prefixes are stripped). Mitigations: strict mode, DOCTYPE rejected, inputs bounded by
   byte budgets, execution confined to a Web Worker.
-- Bundled only in the experimental PoC build, never in the production `dist/index.html`.
+- Bundled into the import Worker in the PoC and production single-file builds. The production UI exposes these notices and the Apache-2.0 license in its local-session panel.
 
 ## xmlchars 2.2.0 (transitive dependency of saxes)
 

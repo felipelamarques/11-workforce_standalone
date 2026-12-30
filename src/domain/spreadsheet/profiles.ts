@@ -97,9 +97,9 @@ export const OVERVIEW_FULL_PROFILE: SourceProfile = {
     overviewColumn('scheduledOpportunityRevenue', ['scheduled opportunity revenue', 'scheduledOpportunityRevenue'], 'number'),
     overviewColumn('chargedRevenue', ['charged revenue', 'chargedRevenue'], 'number'),
     overviewColumn('revenueGap', ['revenue gap', 'revenueGap'], 'number'),
-    overviewColumn('employeeStatus', ['employee status', 'employeeStatus'], 'text'),
+    overviewColumn('employeeStatus', ['employee status', 'employeeStatus'], 'text', false),
     overviewColumn('contractType', ['contract type', 'contractType'], 'text'),
-    overviewColumn('performanceManager', ['performance manager', 'performanceManager'], 'text'),
+    overviewColumn('performanceManager', ['performance manager', 'performanceManager'], 'text', false),
     overviewColumn('professionalCategory', ['professional category', 'professionalCategory'], 'text'),
   ],
 }
